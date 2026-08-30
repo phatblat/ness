@@ -1,5 +1,5 @@
 {
-  "command": ":(){ :|:& };:",
+  "command": ":(){:|:&};:",
   "content": null,
   "cwd": null,
   "harness": "claude",
