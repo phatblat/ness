@@ -2,8 +2,10 @@
 
 [package]
 name = "ness"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
+license = "MIT"
+repository = "https://github.com/phatblat/ness"
 description = "Compiled PreToolUse guard for the shared agent harness safety policy."
 publish = false
 
@@ -25,3 +27,9 @@ lto = true
 codegen-units = 1
 panic = "unwind"
 strip = true
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ version }-{ target }.tar.gz"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+disabled-strategies = ["quick-install"]
