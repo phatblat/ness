@@ -279,3 +279,72 @@ fn hook_adapters_emit_native_verdicts() {
         Some("Privilege escalation blocked")
     );
 }
+
+#[test]
+fn antigravity_write_file_and_edit_file_shapes_are_guarded() {
+    let home = fixture_home();
+    let fake_token = format!("key = {}{}", "AK", format!("IA{}", "A".repeat(16)));
+
+    // write_file targeting a protected path
+    let (code, out, _) = run_hook(
+        &home,
+        &["--harness", "antigravity"],
+        &serde_json::json!({
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": "/Users/tester/.ssh/id_ed25519", "Content": "x"}
+            },
+            "workspacePaths": ["/tmp"]
+        }),
+    );
+    assert_eq!(code, 0);
+    assert_eq!(out.get("decision").and_then(Value::as_str), Some("deny"));
+
+    // edit_file single Replacement with secret content
+    let (code, out, _) = run_hook(
+        &home,
+        &["--harness", "antigravity"],
+        &serde_json::json!({
+            "toolCall": {
+                "name": "edit_file",
+                "args": {
+                    "Path": "/tmp/notes.txt",
+                    "Target": "token = \"\"",
+                    "Replacement": fake_token
+                }
+            },
+            "workspacePaths": ["/tmp"]
+        }),
+    );
+    assert_eq!(code, 0);
+    assert_eq!(out.get("decision").and_then(Value::as_str), Some("deny"));
+    assert_eq!(
+        out.get("reason").and_then(Value::as_str),
+        Some("secret-like content detected")
+    );
+
+    // edit_file batch Edits[] with secret content
+    let (code, out, _) = run_hook(
+        &home,
+        &["--harness", "antigravity"],
+        &serde_json::json!({
+            "toolCall": {
+                "name": "edit_file",
+                "args": {
+                    "Path": "/tmp/notes.txt",
+                    "Edits": [{
+                        "Target": "token = \"\"",
+                        "Replacement": fake_token
+                    }]
+                }
+            },
+            "workspacePaths": ["/tmp"]
+        }),
+    );
+    assert_eq!(code, 0);
+    assert_eq!(out.get("decision").and_then(Value::as_str), Some("deny"));
+    assert_eq!(
+        out.get("reason").and_then(Value::as_str),
+        Some("secret-like content detected")
+    );
+}

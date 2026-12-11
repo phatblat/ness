@@ -364,10 +364,11 @@ pub fn run_crush(p: Result<&Compiled, &str>, default_cwd: &str, manifest: &Path)
 }
 
 /// `antigravity` (agy). The payload is `{toolCall: {name, args}, workspacePaths}`
-/// with PascalCase args: `CommandLine`/`Cwd` for shell calls, `TargetFile` plus
-/// `CodeContent` (write), top-level `ReplacementContent` (`replace_file_content`)
-/// or `ReplacementChunks[].ReplacementContent` (`multi_replace_file_content`) for
-/// file calls. agy reads only the stdout decision, so every outcome exits 0:
+/// with PascalCase args: `CommandLine`/`Cwd` for shell calls, `TargetFile` or
+/// `Path` plus `CodeContent`/`Content` (`write_to_file`/`write_file`), top-level
+/// `ReplacementContent`/`Replacement` (`replace_file_content`/`edit_file`), or
+/// `ReplacementChunks[].ReplacementContent` / `Edits[].Replacement`
+/// (`multi_replace_file_content`/`edit_file`) for file calls. agy reads only the stdout decision, so every outcome exits 0:
 /// deny prints `{"decision":"deny","reason":R}`; allow and warn print nothing.
 /// Empty stdout means "use the normal permission flow"; an explicit `allow`
 /// would bypass agy's own prompts and sandbox, and agy 1.5.19 treats `{}` (an
@@ -408,11 +409,26 @@ pub fn run_antigravity(p: Result<&Compiled, &str>, default_cwd: &str, manifest: 
     } else {
         str_arg("CommandLine")
     };
-    let path = str_arg("TargetFile");
-    let mut parts = vec![str_arg("CodeContent"), str_arg("ReplacementContent")];
+    let path = [str_arg("TargetFile"), str_arg("Path")]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .unwrap_or_default();
+    let mut parts = vec![
+        str_arg("CodeContent"),
+        str_arg("Content"),
+        str_arg("ReplacementContent"),
+        str_arg("Replacement"),
+    ];
     if let Some(chunks) = args.get("ReplacementChunks").and_then(|v| v.as_array()) {
         for chunk in chunks {
             if let Some(s) = chunk.get("ReplacementContent").and_then(|v| v.as_str()) {
+                parts.push(s.to_string());
+            }
+        }
+    }
+    if let Some(edits) = args.get("Edits").and_then(|v| v.as_array()) {
+        for edit in edits {
+            if let Some(s) = edit.get("Replacement").and_then(|v| v.as_str()) {
                 parts.push(s.to_string());
             }
         }
