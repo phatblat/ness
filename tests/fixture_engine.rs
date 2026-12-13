@@ -348,3 +348,38 @@ fn antigravity_write_file_and_edit_file_shapes_are_guarded() {
         Some("secret-like content detected")
     );
 }
+
+#[test]
+fn antigravity_read_file_allows_control_plane_but_blocks_protected_paths() {
+    let home = fixture_home();
+
+    // read_file on a control-plane file is allowed (control_plane guards writes only)
+    let (code, out, _) = run_hook(
+        &home,
+        &["--harness", "antigravity"],
+        &serde_json::json!({
+            "toolCall": {
+                "name": "read_file",
+                "args": {"Path": "/Users/tester/.config/ness/policy.toml"}
+            },
+            "workspacePaths": ["/tmp"]
+        }),
+    );
+    assert_eq!(code, 0);
+    assert_eq!(out, Value::Null);
+
+    // read_file on a protected secret file is denied
+    let (code, out, _) = run_hook(
+        &home,
+        &["--harness", "antigravity"],
+        &serde_json::json!({
+            "toolCall": {
+                "name": "read_file",
+                "args": {"Path": "/Users/tester/.ssh/id_ed25519"}
+            },
+            "workspacePaths": ["/tmp"]
+        }),
+    );
+    assert_eq!(code, 0);
+    assert_eq!(out.get("decision").and_then(Value::as_str), Some("deny"));
+}

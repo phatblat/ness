@@ -443,10 +443,15 @@ pub fn run_antigravity(p: Result<&Compiled, &str>, default_cwd: &str, manifest: 
         .find(|s| !s.is_empty())
         .unwrap_or_else(|| default_cwd.to_string());
 
+    let tool_name = tool_call
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let is_read = matches!(tool_name, "read_file" | "view_file" | "view_file_outline" | "view_code_item");
     let tool = if !command.is_empty() {
         "bash"
     } else if !path.is_empty() {
-        "write"
+        if is_read { "read" } else { "write" }
     } else {
         return 0;
     };
