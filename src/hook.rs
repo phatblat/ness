@@ -11,14 +11,10 @@
 //! sniffing `tool_name`, which differs across harnesses (Claude's Bash tool
 //! is not necessarily named the same as Codex's).
 //!
-//! `crush` and `antigravity` take no `--tool`: each sends one tool call in its
-//! own native shape, and each gets its native reply:
-//! - crush: `tool_name`/`tool_input`; stderr + exit 2 on deny.
-//! - antigravity: `toolCall.args` (`CommandLine`/`TargetFile`/`CodeContent`/
-//!   `ReplacementContent`/`ReplacementChunks`); `{"decision":"deny",...}`.
-//!
-//! `classify` sorts a `tool_input` object into bash-vs-write the same way the
-//! Python wrapper did (`render_crush_guard`, `scripts/agent-harnesses.py`).
+//! `antigravity` takes no `--tool`: it sends one tool call in its own native
+//! shape (`toolCall.args` with `CommandLine`/`TargetFile`/`Path`/`CodeContent`/
+//! `Content`/`ReplacementContent`/`Replacement`/`ReplacementChunks`/`Edits`)
+//! and gets its native reply (`{"decision":"deny",...}`).
 
 use crate::guard_eval::evaluate_with_manifest;
 use crate::policy::GuardDecision;
@@ -223,8 +219,7 @@ pub fn run_write(p: Result<&Compiled, &str>, harness: &str, cwd: &str, manifest_
 
 /// Reads and parses stdin as a JSON object, failing closed (as `Err`) on
 /// unreadable or non-object input. Used by `run_bash` and `run_write` to match
-/// the crush/antigravity Python wrappers' own fail-closed
-/// behavior on a bad payload.
+/// the antigravity wrapper's own fail-closed behavior on a bad payload.
 fn read_stdin_object() -> Result<Value, &'static str> {
     let mut buf = String::new();
     std::io::stdin()
@@ -235,131 +230,6 @@ fn read_stdin_object() -> Result<Value, &'static str> {
         Ok(value)
     } else {
         Err("payload is not a dict")
-    }
-}
-
-const PATH_KEYS: [&str; 3] = ["file_path", "path", "target_file"];
-const CONTENT_KEYS: [&str; 6] = ["content", "contents", "new_string", "new_text", "new_str", "replacement"];
-
-/// First key in `keys` holding a non-empty string, else `""`.
-fn first_nonempty_str(obj: &Value, keys: &[&str]) -> String {
-    for key in keys {
-        if let Some(s) = obj.get(*key).and_then(|v| v.as_str()) {
-            if !s.is_empty() {
-                return s.to_string();
-            }
-        }
-    }
-    String::new()
-}
-
-/// Concatenation of every string-valued key in `keys`, in key order.
-fn concat_strs(obj: &Value, keys: &[&str]) -> String {
-    let mut out = String::new();
-    for key in keys {
-        if let Some(s) = obj.get(*key).and_then(|v| v.as_str()) {
-            out.push_str(s);
-        }
-    }
-    out
-}
-
-struct Classified {
-    tool: &'static str,
-    command: String,
-    path: String,
-    content: String,
-}
-
-/// Sorts a `tool_input` object into bash-vs-write the way `render_crush_guard`
-/// classified a call: by whether it carried a `command` or a path. A
-/// `multiedit`-style `edits[]` array's `new_string`/`new_text` fields are
-/// folded into `content`, matching `render_crush_guard`'s flattening (crush
-/// is the only wrapper that ever receives `edits`).
-fn classify(tool_input: &Value) -> Option<Classified> {
-    let empty = Value::Object(serde_json::Map::new());
-    let obj = if tool_input.is_object() {
-        tool_input
-    } else {
-        &empty
-    };
-    let command = obj
-        .get("command")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let path = first_nonempty_str(obj, &PATH_KEYS);
-    let mut content = concat_strs(obj, &CONTENT_KEYS);
-    if let Some(edits) = obj.get("edits").and_then(|v| v.as_array()) {
-        for edit in edits {
-            if edit.is_object() {
-                content.push_str(&concat_strs(edit, &CONTENT_KEYS));
-            }
-        }
-    }
-    if !command.is_empty() {
-        Some(Classified {
-            tool: "bash",
-            command,
-            path,
-            content,
-        })
-    } else if !path.is_empty() {
-        Some(Classified {
-            tool: "write",
-            command,
-            path,
-            content,
-        })
-    } else {
-        None
-    }
-}
-
-/// `payload.cwd` when it is a non-empty string, else `default_cwd`.
-fn payload_cwd(payload: &Value, default_cwd: &str) -> String {
-    payload
-        .get("cwd")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| default_cwd.to_string())
-}
-
-/// Port of `render_crush_guard`. crush's payload is snake_case
-/// (`tool_name`/`tool_input`, with `edits[]` flattened for `multiedit`); on
-/// deny it writes the reason to stderr and exits 2 (no stdout — crush reads
-/// the block from the exit code), on warn it writes to stderr but still
-/// allows (exit 0), and on allow it stays silent on purpose: crush
-/// treats a printed `{"decision":"allow"}` on stdout as extra output
-/// to surface to the user rather than as a no-op, so allow must produce no
-/// stdout at all.
-pub fn run_crush(p: Result<&Compiled, &str>, default_cwd: &str, manifest: &Path) -> i32 {
-    let payload = match read_stdin_object() {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("shared guard failed closed: {e}");
-            return 2;
-        }
-    };
-    let empty = Value::Object(serde_json::Map::new());
-    let tool_input = payload.get("tool_input").unwrap_or(&empty);
-    let Some(c) = classify(tool_input) else {
-        return 0;
-    };
-    let cwd = payload_cwd(&payload, default_cwd);
-    let decision =
-        evaluate_with_manifest(p, c.tool, &c.command, &c.path, &c.content, &cwd, manifest);
-    match decision.decision.as_str() {
-        "deny" => {
-            eprintln!("{}", decision.reason);
-            2
-        }
-        "warn" => {
-            eprintln!("{}", decision.reason);
-            0
-        }
-        _ => 0,
     }
 }
 

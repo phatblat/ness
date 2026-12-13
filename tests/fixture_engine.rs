@@ -248,16 +248,6 @@ fn hook_adapters_emit_native_verdicts() {
         Some("Interactive shell/REPL launch blocked: input sent with write_stdin never re-runs the guard. Run each command directly.")
     );
 
-    // Crush bash deny (exits 2, reason on stderr)
-    let (code, out, stderr) = run_hook(
-        &home,
-        &["--harness", "crush"],
-        &serde_json::json!({"tool_name": "bash", "tool_input": {"command": "sudo ls"}}),
-    );
-    assert_eq!(code, 2);
-    assert_eq!(out, Value::Null);
-    assert!(stderr.contains("Privilege escalation blocked"), "{stderr}");
-
     // Antigravity bash allow (empty stdout) and deny (JSON decision)
     let (code, out, _) = run_hook(
         &home,

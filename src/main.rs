@@ -98,8 +98,8 @@ fn run_guard(p: Result<&Compiled, &str>, flags: &HashMap<String, String>) -> i32
 /// `ness hook --harness <slug> [--tool <write|bash>]` — see `hook.rs`.
 /// `--tool` is required for `claude`/`codex` (which subcommand of the
 /// two-shim chain they replace is not derivable from the payload alone) and
-/// rejected for `crush`/`antigravity` (each of those sends
-/// a single normalized payload that classifies itself).
+/// rejected for `antigravity` (which sends a single normalized payload that
+/// classifies itself).
 fn run_hook(p: Result<&Compiled, &str>, flags: &HashMap<String, String>) -> i32 {
     let Some(harness) = flags.get("harness") else {
         eprintln!("ness hook: --harness is required");
@@ -129,20 +129,16 @@ fn run_hook(p: Result<&Compiled, &str>, flags: &HashMap<String, String>) -> i32 
             // which exits 2 on deny.
             0
         }
-        "crush" | "antigravity" => {
+        "antigravity" => {
             if flags.contains_key("tool") {
                 eprintln!("ness hook: --tool is only valid for claude and codex");
                 return 2;
             }
-            match harness.as_str() {
-                "crush" => hook::run_crush(p, &cwd, &manifest),
-                "antigravity" => hook::run_antigravity(p, &cwd, &manifest),
-                _ => unreachable!("outer arm admits only crush and antigravity"),
-            }
+            hook::run_antigravity(p, &cwd, &manifest)
         }
         other => {
             eprintln!(
-                "ness hook: unsupported --harness '{other}' (expected claude, codex, crush, or antigravity)"
+                "ness hook: unsupported --harness '{other}' (expected claude, codex, or antigravity)"
             );
             2
         }
