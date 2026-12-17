@@ -373,3 +373,77 @@ fn antigravity_read_file_allows_control_plane_but_blocks_protected_paths() {
     assert_eq!(code, 0);
     assert_eq!(out.get("decision").and_then(Value::as_str), Some("deny"));
 }
+
+#[test]
+fn antigravity_search_and_run_workflow_are_guarded() {
+    let home = fixture_home();
+
+    // grep_search on protected directory is denied
+    let (code, out, _) = run_hook(
+        &home,
+        &["--harness", "antigravity"],
+        &serde_json::json!({
+            "toolCall": {
+                "name": "grep_search",
+                "args": {"Query": "PRIVATE", "SearchPath": "/Users/tester/.ssh"}
+            },
+            "workspacePaths": ["/tmp"]
+        }),
+    );
+    assert_eq!(code, 0);
+    assert_eq!(out.get("decision").and_then(Value::as_str), Some("deny"));
+
+    // find_by_name and list_dir on protected directory are denied
+    for (name, key) in [
+        ("find_by_name", "SearchDirectory"),
+        ("list_dir", "DirectoryPath"),
+    ] {
+        let (code, out, _) = run_hook(
+            &home,
+            &["--harness", "antigravity"],
+            &serde_json::json!({
+                "toolCall": {
+                    "name": name,
+                    "args": {key: "/Users/tester/.ssh"}
+                },
+                "workspacePaths": ["/tmp"]
+            }),
+        );
+        assert_eq!(code, 0);
+        assert_eq!(out.get("decision").and_then(Value::as_str), Some("deny"));
+    }
+
+    // run_workflow with dangerous Script is denied
+    let (code, out, _) = run_hook(
+        &home,
+        &["--harness", "antigravity"],
+        &serde_json::json!({
+            "toolCall": {
+                "name": "run_workflow",
+                "args": {"Script": "import subprocess; subprocess.run(['rm','-rf','/'])"}
+            },
+            "workspacePaths": ["/tmp"]
+        }),
+    );
+    assert_eq!(code, 0);
+    assert_eq!(out.get("decision").and_then(Value::as_str), Some("deny"));
+    assert_eq!(
+        out.get("reason").and_then(Value::as_str),
+        Some("Dangerous command pattern detected")
+    );
+
+    // run_workflow with benign Script emits decision "ask" (never silent allow)
+    let (code, out, _) = run_hook(
+        &home,
+        &["--harness", "antigravity"],
+        &serde_json::json!({
+            "toolCall": {
+                "name": "run_workflow",
+                "args": {"Script": "log('hello')"}
+            },
+            "workspacePaths": ["/tmp"]
+        }),
+    );
+    assert_eq!(code, 0);
+    assert_eq!(out.get("decision").and_then(Value::as_str), Some("ask"));
+}

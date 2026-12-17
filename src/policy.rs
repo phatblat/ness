@@ -132,11 +132,20 @@ pub fn evaluate_command(p: &Compiled, command: &str, cwd: &str) -> Result<GuardD
     Ok(GuardDecision::allow())
 }
 
-/// Deny reads of `[protected_paths]` (credentials and private stores).
+/// Deny reads of `[protected_paths]` (credentials and private stores),
+/// including directory searches/listings against slash-terminated rules
+/// (`\.ssh/`, `conversations/`, `ai-tracking/`).
 pub fn evaluate_read(p: &Compiled, path: &str, cwd: &str) -> Result<GuardDecision, String> {
     if !path.is_empty() {
         let normalized = crate::paths::normalize_str_in_cwd(path, cwd);
-        if matches(&p.protected_paths, &normalized)? {
+        let is_env_dot_leaf = std::path::Path::new(&normalized)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.len() > 5 && n[..5].eq_ignore_ascii_case(".env."));
+        let dir_normalized = format!("{}/", normalized.trim_end_matches('/'));
+        if matches(&p.protected_paths, &normalized)?
+            || (!is_env_dot_leaf && matches(&p.protected_paths, &dir_normalized)?)
+        {
             return Ok(GuardDecision::deny(format!(
                 "protected file blocked: {path}"
             )));
@@ -309,6 +318,18 @@ mod tests {
             "deny"
         );
         assert_eq!(evaluate(&p, "bash", "ls", "", "", "").decision, "allow");
+        assert_eq!(
+            evaluate(&p, "read", "", "/Users/x/.ssh", "", "").decision,
+            "deny"
+        );
+        assert_eq!(
+            evaluate(&p, "read", "", "/Users/x/.env", "", "").decision,
+            "deny"
+        );
+        assert_eq!(
+            evaluate(&p, "read", "", "/tmp/readme.md", "", "").decision,
+            "allow"
+        );
     }
 
     #[test]
